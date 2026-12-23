@@ -1,0 +1,6 @@
+# The one Rust version everything is built, formatted and linted with. The
+# Dockerfile names the same one: change both together.
+[toolchain]
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

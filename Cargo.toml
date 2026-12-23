@@ -1,0 +1,25 @@
+[package]
+name = "yori-usage"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+description = "The collector for Yori's anonymous usage counts"
+repository = "https://github.com/yori-project/yori-usage"
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+# Days, weeks and months in UTC only, so no time zone data.
+jiff = { version = "1", default-features = false, features = ["std", "serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }
+# Its rustls brings the trusted roots with it: the container has none.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[dev-dependencies]
+tower = { version = "0.5", default-features = false, features = ["util"] }
+
+[profile.release]
+strip = true

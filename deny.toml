@@ -1,0 +1,38 @@
+# Dependency policy, checked by `cargo deny check`.
+
+[graph]
+# The container's platform, and that of the machines it is built and tested on.
+targets = ["x86_64-unknown-linux-musl", "x86_64-unknown-linux-gnu"]
+all-features = true
+
+[advisories]
+# Known vulnerabilities, yanked crates and unmaintained crates all fail the
+# check. Unmaintained is checked across the whole graph ("all"), direct and
+# transitive dependencies alike: the narrower "workspace" scope doesn't
+# warn about transitive ones, it skips them entirely. A transitive
+# unmaintained crate is fixed by updating whatever pulls it in, or listed
+# in `ignore` below.
+yanked = "deny"
+unmaintained = "all"
+# An entry here needs the advisory's ID and a reason.
+ignore = []
+
+[licenses]
+# Permissive licences only.
+allow = ["MIT", "Apache-2.0", "BSD-3-Clause", "ISC", "Unicode-3.0"]
+confidence-threshold = 0.9
+# The trusted roots are data under a permissive data licence.
+exceptions = [{ crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] }]
+
+[bans]
+# Two versions of one crate cost build time but are not wrong: warn only.
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+
+[sources]
+# Only crates.io. No git or other registry dependencies.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
