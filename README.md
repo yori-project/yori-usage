@@ -4,7 +4,9 @@ The collector for Yori's anonymous usage counts. It takes one small report
 from each install on each day it is used, and turns the reports into totals:
 active installs, machines, and sessions for each machine.
 
-It isn't running yet, and no release of Yori sends a report.
+Yori 0.1.29 is the first release that reports to it. What the app sends, and how
+to turn it off, is in its
+[privacy policy](https://github.com/yori-project/yori/blob/main/docs/PRIVACY.md).
 
 ## What it promises
 
