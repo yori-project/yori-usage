@@ -1,10 +1,16 @@
 //! A report as the app sends it: exactly these fields, or it is refused.
 
+mod system;
+mod version;
+
 use std::fmt;
 
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{Error, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+pub use self::system::System;
+pub use self::version::Version;
 
 const MOST_MACHINES: usize = 256;
 const MOST_SESSIONS: u32 = 100_000;
@@ -14,12 +20,18 @@ const MOST_SESSIONS: u32 = 100_000;
 #[serde(deny_unknown_fields)]
 pub struct Report {
     pub install: UsageId,
+    /// The system the app was built for. None: it didn't say.
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub system: Option<System>,
+    /// The app's release. None: it didn't say, or isn't a release.
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub version: Option<Version>,
     #[serde(deserialize_with = "machines")]
     pub machines: Vec<Machine>,
 }
 
 /// One machine the install's person owns.
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Machine {
     /// None: its daemon never told one.
@@ -28,6 +40,12 @@ pub struct Machine {
     /// None: the machine wasn't reached.
     #[serde(default, deserialize_with = "session_count", skip_serializing_if = "Option::is_none")]
     pub sessions: Option<u32>,
+    /// The system its daemon was built for. None: it didn't say.
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub system: Option<System>,
+    /// Its daemon's release. None: it didn't say, or isn't a release.
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub version: Option<Version>,
 }
 
 /// A random ID made only for usage counts: 16 bytes, written as 32
@@ -43,6 +61,16 @@ pub struct NotAReport;
 impl Report {
     pub fn parse(body: &[u8]) -> Result<Self, NotAReport> {
         serde_json::from_slice::<Object<Self>>(body).map(|report| report.0).map_err(|_| NotAReport)
+    }
+
+    /// A report in the first shape, which has no system or version anywhere.
+    /// A field that is there is never None, so None is one left out.
+    pub fn parse_v1(body: &[u8]) -> Result<Self, NotAReport> {
+        let report = Self::parse(body)?;
+        let is_first_shape = report.system.is_none()
+            && report.version.is_none()
+            && report.machines.iter().all(|machine| machine.system.is_none() && machine.version.is_none());
+        is_first_shape.then_some(report).ok_or(NotAReport)
     }
 }
 
@@ -121,14 +149,21 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
 pub mod tests {
     use super::*;
 
+    pub use super::version::tests::version;
+
     pub fn usage_id(number: u128) -> UsageId {
         UsageId(number)
     }
 
     const INSTALL: &str = "9f2c0000000000000000000000000001";
 
+    const FULL: &str = r#"{"install":"9f2c0000000000000000000000000001","system":"macos","version":"0.1.31","machines":[{"id":"9f2c0000000000000000000000000001","sessions":3,"system":"linux","version":"0.1.30"},{"system":"windows"}]}"#;
+
     fn with_machines(machines: &str) -> Result<Report, NotAReport> {
-        Report::parse(format!(r#"{{"install":"{INSTALL}","machines":{machines}}}"#).as_bytes())
+        let body = format!(r#"{{"install":"{INSTALL}","machines":{machines}}}"#);
+        let report = Report::parse(body.as_bytes());
+        assert_eq!(Report::parse_v1(body.as_bytes()), report, "a report without the new fields is one on both routes");
+        report
     }
 
     #[test]
@@ -142,10 +177,10 @@ pub mod tests {
         assert_eq!(
             report.machines,
             [
-                Machine { id, sessions: Some(3) },
-                Machine { id, sessions: None },
-                Machine { id: None, sessions: Some(0) },
-                Machine { id: None, sessions: None },
+                Machine { id, sessions: Some(3), ..Machine::default() },
+                Machine { id, ..Machine::default() },
+                Machine { sessions: Some(0), ..Machine::default() },
+                Machine::default(),
             ]
         );
         assert_eq!(with_machines("[]").unwrap().machines, []);
@@ -194,11 +229,56 @@ pub mod tests {
             format!(r#"["{INSTALL}",[]]"#),
             format!(r#"{{"install":"{INSTALL}"}}"#),
             r#"{"machines":[]}"#.into(),
-            format!(r#"{{"install":"{INSTALL}","machines":[],"version":"1"}}"#),
+            format!(r#"{{"install":"{INSTALL}","machines":[],"name":"laptop"}}"#),
             format!(r#"{{"install":"{INSTALL}","install":"{INSTALL}","machines":[]}}"#),
             format!("{good}{good}"),
         ] {
             assert_eq!(Report::parse(body.as_bytes()), Err(NotAReport), "{body}");
+        }
+    }
+
+    #[test]
+    fn takes_the_system_and_version_of_the_install_and_of_each_machine() {
+        let report = Report::parse(FULL.as_bytes()).unwrap();
+        assert_eq!((report.system, report.version), (Some(System::Macos), Version::parse("0.1.31")));
+        let machines: Vec<_> = report.machines.iter().map(|machine| (machine.system, machine.version)).collect();
+        assert_eq!(machines, [(Some(System::Linux), Version::parse("0.1.30")), (Some(System::Windows), None)]);
+    }
+
+    #[test]
+    fn the_first_shape_has_no_system_or_version_anywhere() {
+        for field in [r#""system":"macos""#, r#""version":"0.1.31""#] {
+            for body in [
+                format!(r#"{{"install":"{INSTALL}",{field},"machines":[]}}"#),
+                format!(r#"{{"install":"{INSTALL}","machines":[{{}},{{{field}}}]}}"#),
+            ] {
+                assert!(Report::parse(body.as_bytes()).is_ok(), "{body}");
+                assert_eq!(Report::parse_v1(body.as_bytes()), Err(NotAReport), "{body}");
+            }
+        }
+    }
+
+    #[test]
+    fn refuses_a_system_or_version_of_another_shape() {
+        for field in [
+            r#""system":null"#,
+            r#""system":"""#,
+            r#""system":"macOS""#,
+            r#""system":"freebsd""#,
+            r#""system":0"#,
+            r#""system":{"macos":null}"#,
+            r#""system":"macos","system":"linux""#,
+            r#""version":null"#,
+            r#""version":31"#,
+            r#""version":"0.1""#,
+            r#""version":"0.1.100000""#,
+        ] {
+            for body in [
+                format!(r#"{{"install":"{INSTALL}",{field},"machines":[]}}"#),
+                format!(r#"{{"install":"{INSTALL}","machines":[{{{field}}}]}}"#),
+            ] {
+                assert_eq!(Report::parse(body.as_bytes()), Err(NotAReport), "{body}");
+            }
         }
     }
 }

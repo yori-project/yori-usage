@@ -76,22 +76,35 @@ mod tests {
     use jiff::civil::date;
 
     use super::*;
-    use crate::report::tests::usage_id;
-    use crate::report::{Machine, Report};
+    use crate::report::tests::{usage_id, version};
+    use crate::report::{Machine, Report, System};
 
     #[test]
     fn a_stored_report_is_its_fields_its_day_and_its_expiry() {
-        let machines = vec![Machine { id: Some(usage_id(2)), sessions: Some(3) }, Machine { id: None, sessions: None }];
-        let stored = StoredReport { day: date(2026, 1, 1), report: Report { install: usage_id(1), machines } };
+        let machines = vec![
+            Machine {
+                id: Some(usage_id(2)),
+                sessions: Some(3),
+                system: Some(System::Linux),
+                version: version("0.1.30"),
+            },
+            Machine::default(),
+        ];
+        let report = Report { install: usage_id(1), system: Some(System::Macos), version: version("0.1.31"), machines };
+        let stored = StoredReport { day: date(2026, 1, 1), report };
         let fields = report_fields(&stored);
         assert_eq!(
             fields,
             json!({
                 "install": { "stringValue": "00000000000000000000000000000001" },
+                "system": { "stringValue": "macos" },
+                "version": { "stringValue": "0.1.31" },
                 "machines": { "arrayValue": { "values": [
                     { "mapValue": { "fields": {
                         "id": { "stringValue": "00000000000000000000000000000002" },
                         "sessions": { "integerValue": "3" },
+                        "system": { "stringValue": "linux" },
+                        "version": { "stringValue": "0.1.30" },
                     } } },
                     { "mapValue": { "fields": {} } },
                 ] } },
@@ -99,6 +112,23 @@ mod tests {
                 "expires": { "timestampValue": "2026-04-02T00:00:00Z" },
             })
         );
+        assert_eq!(read_report(json!({ "fields": fields })), Some(stored));
+    }
+
+    #[test]
+    fn a_report_that_said_no_system_or_version_is_stored_and_read_without_them() {
+        let machines = vec![Machine { sessions: Some(3), ..Machine::default() }];
+        let report = Report { install: usage_id(1), system: None, version: None, machines };
+        let stored = StoredReport { day: date(2026, 1, 1), report };
+        let fields = json!({
+            "install": { "stringValue": "00000000000000000000000000000001" },
+            "machines": { "arrayValue": { "values": [
+                { "mapValue": { "fields": { "sessions": { "integerValue": "3" } } } },
+            ] } },
+            "day": { "stringValue": "2026-01-01" },
+            "expires": { "timestampValue": "2026-04-02T00:00:00Z" },
+        });
+        assert_eq!(report_fields(&stored), fields);
         assert_eq!(read_report(json!({ "fields": fields })), Some(stored));
     }
 }

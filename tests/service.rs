@@ -43,11 +43,11 @@ impl Service {
     }
 
     /// The status of the answer.
-    fn send(&self, body: &str) -> String {
+    fn send(&self, path: &str, body: &str) -> String {
         let mut connection = TcpStream::connect(self.address).unwrap();
         write!(
             connection,
-            "POST /v1/report HTTP/1.1\r\nHost: collector\r\nUser-Agent: {USER_AGENT}\r\nX-Forwarded-For: {FORGED}, {SENDER}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "POST {path} HTTP/1.1\r\nHost: collector\r\nUser-Agent: {USER_AGENT}\r\nX-Forwarded-For: {FORGED}, {SENDER}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         )
         .unwrap();
@@ -79,11 +79,15 @@ impl Drop for Service {
 fn the_log_holds_nothing_of_a_report_or_its_sender() {
     let service = Service::start();
     let report = format!(r#"{{"install":"{INSTALL}","machines":[{{"id":"{MACHINE}","sessions":3}}]}}"#);
-    assert_eq!(service.send(&report), "503");
-    assert_eq!(service.send(&report.replace("sessions", "windows")), "400");
+    assert_eq!(service.send("/v1/report", &report), "503");
+    assert_eq!(service.send("/v1/report", &report.replace("sessions", "windows")), "400");
+    let machine_field = |field: &str| report.replace("\"sessions\"", &format!("{field},\"sessions\""));
+    assert_eq!(service.send("/v2/report", &machine_field(r#""system":"macos","version":"99.88.77""#)), "503");
+    assert_eq!(service.send("/v2/report", &machine_field(r#""system":"plan9""#)), "400");
+    assert_eq!(service.send("/v2/report", &machine_field(r#""version":"0.1.31-dirty""#)), "400");
     let log = service.stop();
     assert!(log.contains("a report wasn't stored"), "{log}");
-    for private in [INSTALL, MACHINE, SENDER, FORGED, USER_AGENT, "windows"] {
+    for private in [INSTALL, MACHINE, SENDER, FORGED, USER_AGENT, "windows", "macos", "99.88.77", "plan9", "dirty"] {
         assert!(!log.contains(private), "{private} is in the log: {log}");
     }
 }

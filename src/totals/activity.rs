@@ -27,7 +27,7 @@ pub fn by_install<'a>(reports: impl Iterator<Item = &'a StoredReport>) -> BTreeM
 impl InstallActivity {
     fn add(&mut self, report: &Report) {
         self.unidentified.clear();
-        for Machine { id, sessions } in &report.machines {
+        for Machine { id, sessions, .. } in &report.machines {
             match id {
                 Some(id) => {
                     let highest = self.identified.entry(*id).or_default();

@@ -22,9 +22,9 @@ use crate::totals::Totals;
 use crate::totals::period::Period;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(20);
-/// Reports read at once. A report of 256 machines is under 100 KB as Firestore
+/// Reports read at once. A report of 256 machines is about 150 KB as Firestore
 /// writes it, so even a page of those fits in an answer.
-const REPORTS_A_PAGE: usize = 500;
+const REPORTS_A_PAGE: usize = 300;
 const MOST_ANSWER_BYTES: u64 = 64 * 1024 * 1024;
 
 pub struct Firestore {

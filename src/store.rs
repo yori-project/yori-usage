@@ -93,7 +93,10 @@ mod tests {
     use crate::report::tests::usage_id;
 
     fn arrived(time: &str) -> StoredReport {
-        StoredReport::arrived(Report { install: usage_id(1), machines: vec![] }, time.parse().unwrap())
+        StoredReport::arrived(
+            Report { install: usage_id(1), system: None, version: None, machines: vec![] },
+            time.parse().unwrap(),
+        )
     }
 
     #[test]

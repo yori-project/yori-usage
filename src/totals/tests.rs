@@ -9,9 +9,11 @@ use crate::store::memory::MemoryStore;
 type Reported = (Option<u128>, Option<u32>);
 
 fn stored(day: Date, install: u128, machines: &[Reported]) -> StoredReport {
-    let machines =
-        machines.iter().map(|(id, sessions)| Machine { id: id.map(usage_id), sessions: *sessions }).collect();
-    StoredReport { day, report: Report { install: usage_id(install), machines } }
+    let machines = machines
+        .iter()
+        .map(|(id, sessions)| Machine { id: id.map(usage_id), sessions: *sessions, ..Machine::default() })
+        .collect();
+    StoredReport { day, report: Report { install: usage_id(install), system: None, version: None, machines } }
 }
 
 fn store_of(reports: &[StoredReport]) -> MemoryStore {

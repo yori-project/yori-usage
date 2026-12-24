@@ -1,4 +1,6 @@
-//! The web service: `POST /v1/report` is its only route.
+//! The web service. It only takes reports: `POST /v2/report` in the shape they
+//! have now, and `POST /v1/report` in their first, for the releases that send
+//! it. Both are stored alike and count towards one limit.
 
 mod rate_limit;
 mod sender;
@@ -19,10 +21,13 @@ use tokio::signal::unix::{SignalKind, signal};
 
 use self::rate_limit::RateLimiter;
 use self::sender::Sender;
-use crate::report::Report;
+use crate::report::{NotAReport, Report};
 use crate::store::{Store, StoredReport};
 
 const MOST_BODY_BYTES: usize = 32 * 1024;
+
+/// How a route reads a body: its shape of a report, or a refusal.
+type ParseReport = fn(&[u8]) -> Result<Report, NotAReport>;
 
 struct Collector {
     store: Arc<dyn Store>,
@@ -50,12 +55,14 @@ pub async fn serve(store: Arc<dyn Store>) -> anyhow::Result<()> {
 fn routes(store: Arc<dyn Store>) -> Router {
     let collector = Collector { store, limiter: Mutex::default(), started: Instant::now() };
     Router::new()
-        .route("/v1/report", post(take_report))
+        .route("/v1/report", post(|state, headers, body| take_report(Report::parse_v1, state, headers, body)))
+        .route("/v2/report", post(|state, headers, body| take_report(Report::parse, state, headers, body)))
         .layer(DefaultBodyLimit::max(MOST_BODY_BYTES))
         .with_state(Arc::new(collector))
 }
 
 async fn take_report(
+    parse: ParseReport,
     State(collector): State<Arc<Collector>>,
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
@@ -67,7 +74,7 @@ async fn take_report(
         Ok(body) => body,
         Err(rejection) => return rejection.status(),
     };
-    let Ok(report) = Report::parse(&body) else {
+    let Ok(report) = parse(&body) else {
         return StatusCode::BAD_REQUEST;
     };
     let report = StoredReport::arrived(report, Timestamp::now());

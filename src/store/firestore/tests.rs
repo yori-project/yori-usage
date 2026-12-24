@@ -1,11 +1,12 @@
-//! Against Google's Firestore emulator, named by `FIRESTORE_EMULATOR_HOST`.
-//! Each test uses days of its own, as they share the emulator's database.
+//! The ignored ones run against Google's Firestore emulator, named by
+//! `FIRESTORE_EMULATOR_HOST`. Each uses days of its own, as they share the
+//! emulator's database.
 
 use jiff::civil::date;
 
 use super::*;
-use crate::report::tests::usage_id;
-use crate::report::{Machine, Report};
+use crate::report::tests::{usage_id, version};
+use crate::report::{Machine, Report, System};
 use crate::totals::period::PeriodKind;
 
 fn emulator() -> Firestore {
@@ -14,11 +15,11 @@ fn emulator() -> Firestore {
 }
 
 fn stored(day: Date, install: u128, machines: Vec<Machine>) -> StoredReport {
-    StoredReport { day, report: Report { install: usage_id(install), machines } }
+    StoredReport { day, report: Report { install: usage_id(install), system: None, version: None, machines } }
 }
 
 fn machine(id: Option<u128>, sessions: Option<u32>) -> Machine {
-    Machine { id: id.map(usage_id), sessions }
+    Machine { id: id.map(usage_id), sessions, ..Machine::default() }
 }
 
 #[test]
@@ -41,12 +42,30 @@ fn a_later_report_of_the_day_replaces_the_earlier() {
 fn a_stored_document_holds_nothing_else() {
     let store = emulator();
     let day = date(2002, 1, 1);
-    let report = stored(day, 1, vec![machine(Some(7), Some(3))]);
+    let ran = Machine { system: Some(System::Linux), version: version("0.1.30"), ..machine(Some(7), Some(3)) };
+    let mut report = stored(day, 1, vec![ran]);
+    (report.report.system, report.report.version) = (Some(System::Macos), version("0.1.31"));
     store.save_report(&report).unwrap();
     let documents = store.page_of_reports(day, day, None).unwrap();
     assert_eq!(documents.len(), 1);
     assert_eq!(documents[0]["name"], json!(store.documents.report(&report)));
     assert_eq!(documents[0]["fields"], report_fields(&report));
+    assert_eq!(store.reports(day, day).unwrap(), [report]);
+}
+
+#[test]
+fn a_page_of_the_fullest_reports_fits_in_an_answer() {
+    let fullest = Machine {
+        system: Some(System::Windows),
+        version: version("99999.99999.99999"),
+        ..machine(Some(7), Some(100_000))
+    };
+    let mut report = stored(date(2005, 1, 1), 1, vec![fullest; 256]);
+    (report.report.system, report.report.version) = (Some(System::Windows), version("99999.99999.99999"));
+    let name = Documents::of(&"p".repeat(30)).report(&report);
+    let answer = json!([{ "document": { "name": name, "fields": report_fields(&report) } }]);
+    let bytes = serde_json::to_vec_pretty(&answer).unwrap().len();
+    assert!((bytes * REPORTS_A_PAGE) as u64 <= MOST_ANSWER_BYTES, "a report is {bytes} bytes");
 }
 
 #[test]
