@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use super::values::{fields_from_json, fields_to_json};
 use crate::store::StoredReport;
+use crate::totals::Totals;
 use crate::totals::period::Period;
 
 pub struct Documents {
@@ -65,6 +66,11 @@ pub fn read_report(mut document: Value) -> Option<StoredReport> {
     let mut report = fields_to_json(fields)?;
     let day = serde_json::from_value(report.remove("day")?).ok()?;
     Some(StoredReport { day, report: serde_json::from_value(report.into()).ok()? })
+}
+
+/// None when the document isn't one `Store::save_totals` made.
+pub fn read_totals(document: &Value) -> Option<Totals> {
+    serde_json::from_value(fields_to_json(document.get("fields")?)?.into()).ok()
 }
 
 fn text(day: Date) -> Value {

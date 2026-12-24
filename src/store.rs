@@ -37,6 +37,9 @@ pub trait Store: Send + Sync {
     /// Those of `periods` whose totals are stored.
     fn with_totals(&self, periods: &BTreeSet<Period>) -> Result<BTreeSet<Period>, StoreError>;
 
+    /// The stored totals of those of `periods` that have some, in no order.
+    fn totals(&self, periods: &BTreeSet<Period>) -> Result<Vec<Totals>, StoreError>;
+
     fn save_totals(&self, totals: &Totals) -> Result<(), StoreError>;
 }
 
@@ -44,6 +47,11 @@ pub trait Store: Send + Sync {
 /// can be logged.
 #[derive(Debug)]
 pub enum StoreError {
+    /// The program wasn't told how to reach the store: what is missing.
+    NotSetUp(String),
+    /// Google didn't take the host's word for who the program is: its HTTP
+    /// status.
+    HostNotTrusted(u16),
     /// No answer: the reason, about the connection only.
     Unreachable(String),
     /// An answer that isn't success: its HTTP status.
@@ -55,6 +63,10 @@ pub enum StoreError {
 impl fmt::Display for StoreError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::NotSetUp(missing) => write!(formatter, "the store isn't set up: {missing}"),
+            Self::HostNotTrusted(status) => {
+                write!(formatter, "Google refused the host's token with status {status}: does it have the host's keys?")
+            }
             Self::Unreachable(reason) => write!(formatter, "the store can't be reached: {reason}"),
             Self::Refused(status) => write!(formatter, "the store answered with status {status}"),
             Self::Unreadable(what) => write!(formatter, "the store's answer can't be read: {what}"),

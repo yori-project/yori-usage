@@ -294,3 +294,70 @@ day-2026-12-01
 ";
     assert!(printed.contains(expected), "{printed}");
 }
+
+fn recent_on(store: &MemoryStore, time: &str) -> Vec<(String, u32)> {
+    let recent = recent(store, time.parse().unwrap()).unwrap();
+    recent.iter().map(|totals| (totals.period.to_string(), totals.installs)).collect()
+}
+
+fn named(expected: &[(&str, u32)]) -> Vec<(String, u32)> {
+    expected.iter().map(|(name, installs)| ((*name).to_owned(), *installs)).collect()
+}
+
+#[test]
+fn recent_totals_include_the_day_week_and_month_so_far() {
+    let store = store_of(&[stored(DAY, 1, &[]), stored(date(2026, 12, 1), 2, &[])]);
+    assert_eq!(
+        recent_on(&store, "2026-12-01T09:00:00Z"),
+        named(&[
+            ("day-2026-11-30", 1),
+            ("day-2026-12-01", 1),
+            ("week-2026-11-30", 2),
+            ("month-2026-11", 1),
+            ("month-2026-12", 1)
+        ]),
+    );
+}
+
+#[test]
+fn stored_totals_are_shown_as_stored() {
+    let store = store_of(&[stored(DAY, 1, &[])]);
+    run_on(&store, date(2026, 12, 1));
+    store.save_report(&stored(DAY, 2, &[])).unwrap();
+    assert_eq!(recent_on(&store, "2026-12-01T09:00:00Z")[0], ("day-2026-11-30".to_owned(), 1));
+}
+
+#[test]
+fn stored_totals_are_shown_after_their_reports_are_gone() {
+    let store = store_of(&[stored(DAY, 1, &[])]);
+    run_on(&store, date(2026, 12, 7));
+    let totals_only = MemoryStore::default();
+    for totals in store.all_totals().values() {
+        totals_only.save_totals(totals).unwrap();
+    }
+    assert_eq!(
+        recent_on(&totals_only, "2027-04-01T09:00:00Z"),
+        named(&[("week-2026-11-30", 1), ("month-2026-11", 1)]),
+        "the day itself is older than the days shown",
+    );
+}
+
+#[test]
+fn recent_totals_say_who_came_back_since_the_period_before() {
+    let store = store_of(&[stored(DAY, 1, &[]), stored(date(2026, 12, 6), 1, &[]), stored(date(2026, 12, 8), 1, &[])]);
+    let recent = recent(&store, "2026-12-08T09:00:00Z".parse().unwrap()).unwrap();
+    let came_back = |name: &str| {
+        let totals = recent.iter().find(|totals| totals.period.to_string() == name).unwrap();
+        totals.came_back.clone()
+    };
+    for period in ["week-2026-12-07", "month-2026-12"] {
+        assert_eq!(came_back(period), Some(CameBack { installs: 1, of: 1 }), "{period}");
+    }
+}
+
+#[test]
+fn a_finished_period_the_nightly_run_missed_is_shown() {
+    let store = store_of(&[stored(DAY, 1, &[])]);
+    let periods = recent_on(&store, "2027-01-02T09:00:00Z");
+    assert_eq!(periods, named(&[("day-2026-11-30", 1), ("week-2026-11-30", 1), ("month-2026-11", 1)]));
+}

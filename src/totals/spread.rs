@@ -1,8 +1,8 @@
 //! How a count is spread: how many had none, one, two and so on.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct Spread {
     pub none: u32,
     pub one: u32,

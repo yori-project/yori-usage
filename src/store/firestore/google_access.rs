@@ -1,5 +1,6 @@
 //! Leave to use Firestore: as the service account the program runs as on
-//! Google Cloud, told by the metadata server, or none for an emulator.
+//! Google Cloud, told by the metadata server; elsewhere as an identity Google
+//! Cloud trusts; or none for an emulator.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -7,6 +8,7 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use ureq::Agent;
 
+use super::federation::Federation;
 use super::read_json;
 use crate::store::StoreError;
 
@@ -15,8 +17,13 @@ use crate::store::StoreError;
 const RENEWED_BEFORE_EXPIRY: Duration = Duration::from_secs(4 * 60);
 
 pub enum Access {
-    Google { metadata: Metadata, token: Mutex<Option<Token>> },
+    Google { source: TokenSource, token: Mutex<Option<Token>> },
     Emulator { host: String },
+}
+
+pub enum TokenSource {
+    Metadata(Metadata),
+    Federation(Federation),
 }
 
 pub struct Token {
@@ -25,14 +32,14 @@ pub struct Token {
 }
 
 #[derive(Deserialize)]
-struct TokenAnswer {
+pub struct TokenAnswer {
     access_token: String,
     expires_in: u64,
 }
 
 impl Access {
-    pub fn google(metadata: Metadata) -> Self {
-        Self::Google { metadata, token: Mutex::new(None) }
+    pub fn google(source: TokenSource) -> Self {
+        Self::Google { source, token: Mutex::new(None) }
     }
 
     pub fn emulator(address: &str) -> Self {
@@ -47,9 +54,9 @@ impl Access {
     }
 
     /// The `Authorization` header's value. Callers wait for one another, so
-    /// the metadata server is asked once however many need a new token.
+    /// a new token is asked for once however many need it.
     pub fn authorization(&self, agent: &Agent) -> Result<String, StoreError> {
-        let Self::Google { metadata, token } = self else {
+        let Self::Google { source, token } = self else {
             // The emulator's name for someone its security rules don't bind.
             return Ok("Bearer owner".to_owned());
         };
@@ -58,10 +65,19 @@ impl Access {
             return Ok(token.authorization.clone());
         }
         let asked_at = Instant::now();
-        let answer: TokenAnswer = read_json(metadata.ask(agent, "instance/service-accounts/default/token"))?;
+        let answer = source.token(agent)?;
         let lasts = Duration::from_secs(answer.expires_in).saturating_sub(RENEWED_BEFORE_EXPIRY);
         let new = Token { authorization: format!("Bearer {}", answer.access_token), renew_at: asked_at + lasts };
         Ok(token.insert(new).authorization.clone())
+    }
+}
+
+impl TokenSource {
+    fn token(&self, agent: &Agent) -> Result<TokenAnswer, StoreError> {
+        match self {
+            Self::Metadata(metadata) => read_json(metadata.ask(agent, "instance/service-accounts/default/token")),
+            Self::Federation(federation) => federation.token(agent),
+        }
     }
 }
 
@@ -93,52 +109,66 @@ impl Metadata {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::io::{BufRead, BufReader, Write};
+pub mod tests {
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::thread::JoinHandle;
 
     use super::*;
 
-    /// A metadata server that gives one answer to each request, then stops
-    /// and returns the requests' lines.
-    fn answering(answers: &'static [&str]) -> (Metadata, JoinHandle<Vec<String>>) {
+    pub struct Asked {
+        /// The request's line and its headers.
+        pub head: Vec<String>,
+        pub body: String,
+    }
+
+    /// A server that gives one answer to each request, then stops and returns
+    /// the requests. With its address.
+    pub fn answering(answers: &'static [&str]) -> (String, JoinHandle<Vec<Asked>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let metadata = Metadata { host: listener.local_addr().unwrap().to_string() };
+        let address = listener.local_addr().unwrap().to_string();
         let requests = std::thread::spawn(move || {
-            let mut lines = Vec::new();
-            for answer in answers {
+            let answer_next = |answer: &&str| {
                 let (mut connection, _) = listener.accept().unwrap();
-                let request = BufReader::new(&connection).lines().map(Result::unwrap);
-                lines.extend(request.take_while(|line| !line.is_empty()));
+                let asked = read_request(&mut BufReader::new(&connection));
                 let length = answer.len();
                 write!(connection, "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{answer}")
                     .unwrap();
-            }
-            lines
+                asked
+            };
+            answers.iter().map(answer_next).collect()
         });
-        (metadata, requests)
+        (address, requests)
+    }
+
+    fn read_request(request: &mut impl BufRead) -> Asked {
+        let head: Vec<String> = request.lines().map(Result::unwrap).take_while(|line| !line.is_empty()).collect();
+        let length = head.iter().find_map(|line| line.to_lowercase().strip_prefix("content-length: ")?.parse().ok());
+        let mut body = String::new();
+        request.take(length.unwrap_or(0)).read_to_string(&mut body).unwrap();
+        Asked { head, body }
     }
 
     #[test]
     fn the_project_is_asked_as_google_requires() {
-        let (metadata, requests) = answering(&["a-project"]);
-        assert_eq!(metadata.project(&Agent::new_with_defaults()).unwrap(), "a-project");
+        let (host, requests) = answering(&["a-project"]);
+        assert_eq!(Metadata { host }.project(&Agent::new_with_defaults()).unwrap(), "a-project");
         let requests = requests.join().unwrap();
-        assert_eq!(requests[0], "GET /computeMetadata/v1/project/project-id HTTP/1.1");
-        assert!(requests.contains(&"metadata-flavor: Google".to_owned()));
+        assert_eq!(requests[0].head[0], "GET /computeMetadata/v1/project/project-id HTTP/1.1");
+        assert!(requests[0].head.contains(&"metadata-flavor: Google".to_owned()));
     }
 
     #[test]
     fn a_token_is_used_until_it_is_about_to_expire() {
-        let (metadata, requests) = answering(&[
+        let (host, requests) = answering(&[
             r#"{"access_token":"old","expires_in":240,"token_type":"Bearer"}"#,
             r#"{"access_token":"new","expires_in":3599,"token_type":"Bearer"}"#,
         ]);
-        let access = Access::google(metadata);
+        let access = Access::google(TokenSource::Metadata(Metadata { host }));
         let tokens = [(); 3].map(|()| access.authorization(&Agent::new_with_defaults()).unwrap());
         assert_eq!(tokens, ["Bearer old", "Bearer new", "Bearer new"]);
         let asked = "GET /computeMetadata/v1/instance/service-accounts/default/token HTTP/1.1";
-        assert_eq!(requests.join().unwrap().iter().filter(|line| *line == asked).count(), 2);
+        let requests = requests.join().unwrap();
+        assert!(requests.len() == 2 && requests.iter().all(|request| request.head[0] == asked));
     }
 }

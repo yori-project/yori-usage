@@ -4,8 +4,9 @@ mod activity;
 mod identified;
 mod people;
 pub mod period;
-mod software;
-mod spread;
+mod recent;
+pub mod software;
+pub mod spread;
 mod text;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,18 +15,19 @@ use std::io::Write;
 use anyhow::Context;
 use jiff::civil::Date;
 use jiff::{Timestamp, ToSpan};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use self::activity::{InstallActivity, by_install};
 use self::identified::identified_machines;
 use self::people::machines_per_person;
 use self::period::{Period, PeriodKind, finished_periods};
+pub use self::recent::recent;
 use self::software::{Running, Software};
 use self::spread::Spread;
 use crate::report::UsageId;
 use crate::store::{Store, StoredReport, oldest_day_kept, utc_day};
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Totals {
     pub period: Period,
     pub installs: u32,
@@ -42,14 +44,20 @@ pub struct Totals {
     pub came_back: Option<CameBack>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct MachineCount {
     pub identified: u32,
     pub unidentified: u32,
 }
 
+impl MachineCount {
+    pub fn all(&self) -> u32 {
+        self.identified + self.unidentified
+    }
+}
+
 /// Of the installs in the period before, how many are in this one.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct CameBack {
     pub installs: u32,
     pub of: u32,

@@ -5,11 +5,9 @@
 mod rate_limit;
 mod sender;
 
-use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use anyhow::Context;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
@@ -17,11 +15,11 @@ use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::post;
 use jiff::Timestamp;
-use tokio::signal::unix::{SignalKind, signal};
 
 use self::rate_limit::RateLimiter;
 use self::sender::Sender;
 use crate::report::{NotAReport, Report};
+use crate::serve_on_port::serve_on_port;
 use crate::store::{Store, StoredReport};
 
 const MOST_BODY_BYTES: usize = 32 * 1024;
@@ -36,20 +34,8 @@ struct Collector {
 }
 
 /// Takes reports on `$PORT` until told to stop.
-#[tokio::main]
-pub async fn serve(store: Arc<dyn Store>) -> anyhow::Result<()> {
-    let port = std::env::var("PORT").context("PORT isn't set")?.parse().context("PORT isn't a port")?;
-    let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)))
-        .await
-        .with_context(|| format!("listening on port {port}"))?;
-    let mut stop = signal(SignalKind::terminate()).context("waiting for SIGTERM")?;
-    eprintln!("taking reports on port {}", listener.local_addr()?.port());
-    axum::serve(listener, routes(store))
-        .with_graceful_shutdown(async move {
-            stop.recv().await;
-        })
-        .await
-        .context("serving")
+pub fn serve(store: Arc<dyn Store>) -> anyhow::Result<()> {
+    serve_on_port("taking reports", routes(store))
 }
 
 fn routes(store: Arc<dyn Store>) -> Router {

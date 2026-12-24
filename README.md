@@ -77,24 +77,40 @@ Totals are estimates, as anyone can send a false report:
   two reports on one day, the one with the higher install ID is the later. A
   machine without an ID counts as its install's last report says, with no
   release if it wasn't reached. The 20 releases with the most are listed,
-  newest first, and the rest are added up as "other". Totals stored before
-  these were counted stay without them.
+  newest first, and the rest are added up as "other".
 - **Came back**: how many installs of the period before are in this one.
 
 ## Running it
 
-One program, `yori-usage`, with two commands:
+One program, `yori-usage`, with three commands:
 
 - `collect` is the web service, on `$PORT`.
 - `totals` is a job to run once a day. It computes, stores and prints the
   totals of every finished day, week and month that has reports and no totals
   yet. For a day it also prints how many installs were new, among the reports
   still kept.
+- `dashboard` is a page of the totals for the owner, on `$PORT`, computed anew
+  each time it is opened, with the day, week and month so far. It shows counts
+  only, never an ID, and asks nobody who they are: run it on a private network,
+  never beside `collect`.
 
-On Google Cloud both use the `(default)` Firestore database of the project
-they run in, as the service account they run as. Deploy both from one image. A
+On Google Cloud they use the `(default)` Firestore database of the project
+they run in, as the service account they run as. Deploy them from one image. A
 `totals` from before `/v2/report` can't read a report that says a system or
 release, so don't go back to one while such reports are kept.
+
+Elsewhere, such as on a Kubernetes cluster at home, no key is needed. The
+program's host signs it a short-lived token, and
+[Workload Identity Federation](https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-kubernetes)
+swaps that for one of Google's. Set all three:
+
+- `GOOGLE_CLOUD_PROJECT`: the project whose Firestore to use.
+- `GOOGLE_IDENTITY_PROVIDER`: the provider that trusts the host, as
+  `//iam.googleapis.com/projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>`.
+- `HOST_TOKEN_FILE`: the file the host keeps the token in.
+
+`dashboard` only reads: give it `datastore.entities.get` and
+`datastore.entities.list`, and nothing else.
 
 To try it on your own machine, with Google's Firestore emulator:
 
@@ -107,6 +123,7 @@ export FIRESTORE_EMULATOR_HOST=127.0.0.1:8918
 PORT=8080 cargo run -- collect
 curl --data '{"install":"9f2c0000000000000000000000000001","system":"linux","machines":[]}' http://127.0.0.1:8080/v2/report
 cargo run -- totals
+PORT=8081 cargo run -- dashboard   # then open http://127.0.0.1:8081
 ```
 
 ## Checking a change

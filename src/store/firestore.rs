@@ -4,6 +4,7 @@
 //! error about a URL can't hold an install's ID.
 
 mod documents;
+mod federation;
 mod google_access;
 mod values;
 
@@ -15,8 +16,9 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use ureq::Agent;
 
-use self::documents::{Documents, read_report, report_fields};
-use self::google_access::{Access, Metadata};
+use self::documents::{Documents, read_report, read_totals, report_fields};
+use self::federation::Federation;
+use self::google_access::{Access, Metadata, TokenSource};
 use super::{Store, StoreError, StoredReport};
 use crate::totals::Totals;
 use crate::totals::period::Period;
@@ -34,8 +36,9 @@ pub struct Firestore {
 }
 
 impl Firestore {
-    /// The project the program runs in, or the emulator
-    /// `FIRESTORE_EMULATOR_HOST` names.
+    /// The emulator `FIRESTORE_EMULATOR_HOST` names; else the project
+    /// `GOOGLE_CLOUD_PROJECT` names, for a program outside Google Cloud; else
+    /// the project the program runs in.
     pub fn from_environment() -> Result<Self, StoreError> {
         let agent = Agent::config_builder()
             .timeout_global(Some(CALL_TIMEOUT))
@@ -43,13 +46,14 @@ impl Firestore {
             .http_status_as_error(false)
             .build()
             .new_agent();
-        let (access, project) = match std::env::var("FIRESTORE_EMULATOR_HOST") {
-            Ok(host) => (Access::emulator(&host), "demo-yori-usage".to_owned()),
-            Err(_) => {
-                let metadata = Metadata::google();
-                let project = metadata.project(&agent)?;
-                (Access::google(metadata), project)
-            }
+        let (access, project) = if let Ok(host) = std::env::var("FIRESTORE_EMULATOR_HOST") {
+            (Access::emulator(&host), "demo-yori-usage".to_owned())
+        } else if let Ok(project) = std::env::var("GOOGLE_CLOUD_PROJECT") {
+            (Access::google(TokenSource::Federation(Federation::from_environment()?)), project)
+        } else {
+            let metadata = Metadata::google();
+            let project = metadata.project(&agent)?;
+            (Access::google(TokenSource::Metadata(metadata)), project)
         };
         Ok(Self { agent, access, documents: Documents::of(&project) })
     }
@@ -103,6 +107,13 @@ impl Store for Firestore {
         let answers: Vec<Value> = self.call("batchGet", &request)?;
         let found: BTreeSet<&str> = answers.iter().filter_map(|answer| answer["found"]["name"].as_str()).collect();
         Ok(periods.iter().filter(|period| found.contains(self.documents.totals(**period).as_str())).copied().collect())
+    }
+
+    fn totals(&self, periods: &BTreeSet<Period>) -> Result<Vec<Totals>, StoreError> {
+        let names: Vec<String> = periods.iter().map(|period| self.documents.totals(*period)).collect();
+        let mut answers: Vec<Value> = self.call("batchGet", &json!({ "documents": names }))?;
+        let documents = answers.iter_mut().filter_map(|answer| answer.get_mut("found").map(Value::take));
+        documents.map(|document| read_totals(&document).ok_or(StoreError::Unreadable("stored totals"))).collect()
     }
 
     fn save_totals(&self, totals: &Totals) -> Result<(), StoreError> {

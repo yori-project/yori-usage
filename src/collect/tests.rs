@@ -1,3 +1,6 @@
+use std::collections::BTreeSet;
+use std::net::Ipv4Addr;
+
 use axum::body::Body;
 use axum::http::{Method, Request};
 use jiff::civil::Date;
@@ -174,10 +177,11 @@ impl Store for BrokenStore {
         unimplemented!("the web service never reads")
     }
 
-    fn with_totals(
-        &self,
-        _: &std::collections::BTreeSet<Period>,
-    ) -> Result<std::collections::BTreeSet<Period>, StoreError> {
+    fn with_totals(&self, _: &BTreeSet<Period>) -> Result<BTreeSet<Period>, StoreError> {
+        unimplemented!("the web service never reads")
+    }
+
+    fn totals(&self, _: &BTreeSet<Period>) -> Result<Vec<Totals>, StoreError> {
         unimplemented!("the web service never reads")
     }
 

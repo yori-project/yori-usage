@@ -3,7 +3,7 @@
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::report::{Machine, Report, System, Version};
 
@@ -30,13 +30,13 @@ impl Running {
 }
 
 /// Each install or machine counts once by its system and once by its release.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct Software {
     pub systems: Systems,
     pub releases: Releases,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct Systems {
     pub macos: u32,
     pub linux: u32,
@@ -45,7 +45,7 @@ pub struct Systems {
     pub none: u32,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct Releases {
     /// The releases with the most, newest first. Chosen by count and not by
     /// age, so made-up releases can't push the real ones out.
@@ -56,7 +56,7 @@ pub struct Releases {
     pub none: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Release {
     pub version: Version,
     pub count: u32,

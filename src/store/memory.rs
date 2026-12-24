@@ -40,6 +40,10 @@ impl Store for MemoryStore {
         Ok(self.totals.lock().unwrap().keys().filter(|period| periods.contains(period)).copied().collect())
     }
 
+    fn totals(&self, periods: &BTreeSet<Period>) -> Result<Vec<Totals>, StoreError> {
+        Ok(self.all_totals().into_values().filter(|totals| periods.contains(&totals.period)).collect())
+    }
+
     fn save_totals(&self, totals: &Totals) -> Result<(), StoreError> {
         self.totals.lock().unwrap().insert(totals.period, totals.clone());
         Ok(())

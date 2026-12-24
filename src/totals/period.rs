@@ -5,7 +5,7 @@ use std::fmt;
 
 use jiff::ToSpan;
 use jiff::civil::Date;
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PeriodKind {
@@ -50,6 +50,18 @@ impl Period {
         Self::containing(self.first.saturating_sub(1.day()), self.kind)
     }
 
+    /// The period `Display` writes as `name`.
+    fn named(name: &str) -> Option<Self> {
+        let (kind, first) = name.split_once('-')?;
+        let period = match kind {
+            "day" => Self::containing(first.parse().ok()?, PeriodKind::Day),
+            "week" => Self::containing(first.parse().ok()?, PeriodKind::Week),
+            "month" => Self::containing(format!("{first}-01").parse().ok()?, PeriodKind::Month),
+            _ => return None,
+        };
+        (period.to_string() == name).then_some(period)
+    }
+
     pub fn contains(self, day: Date) -> bool {
         (self.first..=self.last()).contains(&day)
     }
@@ -70,6 +82,12 @@ impl fmt::Display for Period {
 impl Serialize for Period {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Period {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::named(&String::deserialize(deserializer)?).ok_or_else(|| de::Error::custom("not a period's name"))
     }
 }
 
@@ -110,6 +128,17 @@ mod tests {
         let march = Period::containing(date(2028, 3, 31), PeriodKind::Month);
         assert_eq!((march.first(), march.last()), (date(2028, 3, 1), date(2028, 3, 31)));
         assert_eq!(march.before().last(), date(2028, 2, 29));
+    }
+
+    #[test]
+    fn a_period_is_read_back_from_its_name() {
+        for kind in [PeriodKind::Day, PeriodKind::Week, PeriodKind::Month] {
+            let period = Period::containing(date(2026, 12, 23), kind);
+            assert_eq!(Period::named(&period.to_string()), Some(period));
+        }
+        for name in ["day-2026-02-30", "week-2026-12-23", "month-2026-12-01", "year-2026", "day", ""] {
+            assert_eq!(Period::named(name), None, "{name}");
+        }
     }
 
     #[test]
