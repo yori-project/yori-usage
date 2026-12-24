@@ -31,7 +31,7 @@ pub trait Store: Send + Sync {
     fn save_report(&self, report: &StoredReport) -> Result<(), StoreError>;
 
     /// Every report from `first` to `last`, both included, in the order of
-    /// their days.
+    /// their days, and within a day of their installs' IDs.
     fn reports(&self, first: Date, last: Date) -> Result<Vec<StoredReport>, StoreError>;
 
     /// Those of `periods` whose totals are stored.

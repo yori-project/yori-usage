@@ -1,8 +1,9 @@
 use jiff::civil::date;
 
+use super::software::{Running, Software};
 use super::*;
 use crate::report::tests::usage_id;
-use crate::report::{Machine, Report};
+use crate::report::{Machine, Report, System, Version};
 use crate::store::memory::MemoryStore;
 
 /// A machine's ID and its sessions.
@@ -14,6 +15,28 @@ fn stored(day: Date, install: u128, machines: &[Reported]) -> StoredReport {
         .map(|(id, sessions)| Machine { id: id.map(usage_id), sessions: *sessions, ..Machine::default() })
         .collect();
     StoredReport { day, report: Report { install: usage_id(install), system: None, version: None, machines } }
+}
+
+/// A system and a version, as a report says them.
+type Said = (Option<System>, Option<&'static str>);
+
+const NOTHING: Said = (None, None);
+
+/// The report of an install that runs `said`.
+fn running(day: Date, install: u128, said: Said, machines: Vec<Machine>) -> StoredReport {
+    let (system, version) = said;
+    let version = version.and_then(Version::parse);
+    StoredReport { day, report: Report { install: usage_id(install), system, version, machines } }
+}
+
+fn machine((id, sessions): Reported, (system, version): Said) -> Machine {
+    Machine { id: id.map(usage_id), sessions, system, version: version.and_then(Version::parse) }
+}
+
+fn software(said: &[Said]) -> Software {
+    Software::of(
+        said.iter().map(|(system, version)| Running { system: *system, version: version.and_then(Version::parse) }),
+    )
 }
 
 fn store_of(reports: &[StoredReport]) -> MemoryStore {
@@ -129,6 +152,95 @@ fn who_came_back_is_unknown_once_the_period_before_is_partly_gone() {
 }
 
 #[test]
+fn an_install_runs_what_its_last_report_said_even_if_that_is_nothing() {
+    let next = DAY.tomorrow().unwrap();
+    let reports = [
+        running(DAY, 1, (Some(System::Macos), Some("0.1.31")), vec![]),
+        running(DAY, 2, (Some(System::Linux), Some("0.1.31")), vec![]),
+        running(next, 1, (Some(System::Macos), Some("0.1.32")), vec![]),
+        running(next, 2, NOTHING, vec![]),
+    ];
+    let week = totals(PeriodKind::Week, DAY, &reports);
+    assert_eq!(week.installs_running, software(&[(Some(System::Macos), Some("0.1.32")), NOTHING]));
+    assert_ne!(week.installs_running, software(&[]));
+}
+
+#[test]
+fn a_machine_runs_the_release_of_the_last_report_that_reached_it() {
+    let next = DAY.tomorrow().unwrap();
+    let last = next.tomorrow().unwrap();
+    let linux = Some(System::Linux);
+    let reached = (Some(7), Some(1));
+    let updated = [
+        running(DAY, 1, NOTHING, vec![machine(reached, (linux, Some("0.1.31")))]),
+        running(next, 2, NOTHING, vec![machine(reached, (linux, Some("0.1.32")))]),
+        running(last, 1, NOTHING, vec![machine((Some(7), None), (None, Some("0.1.33")))]),
+    ];
+    let week = totals(PeriodKind::Week, DAY, &updated);
+    assert_eq!(week.machines_running, software(&[(linux, Some("0.1.32"))]));
+
+    let then_a_local_build = [updated[1].clone(), running(last, 1, NOTHING, vec![machine(reached, NOTHING)])];
+    let week = totals(PeriodKind::Week, DAY, &then_a_local_build);
+    assert_eq!(week.machines_running, software(&[(linux, None)]));
+}
+
+#[test]
+fn a_machine_runs_the_last_system_any_report_said_though_it_was_not_reached() {
+    let next = DAY.tomorrow().unwrap();
+    let reports = [
+        running(DAY, 1, NOTHING, vec![machine((Some(7), Some(1)), (Some(System::Linux), None))]),
+        running(DAY, 2, NOTHING, vec![machine((Some(7), None), (Some(System::Windows), None))]),
+        running(next, 1, NOTHING, vec![machine((Some(7), Some(1)), NOTHING)]),
+    ];
+    let week = totals(PeriodKind::Week, DAY, &reports);
+    assert_eq!(week.machines_running, software(&[(Some(System::Windows), None)]));
+}
+
+#[test]
+fn of_two_reports_of_a_machine_on_a_day_the_higher_install_id_is_the_later() {
+    let said = |install, system, version| {
+        running(DAY, install, NOTHING, vec![machine((Some(7), Some(1)), (Some(system), Some(version)))])
+    };
+    let store = store_of(&[said(2, System::Linux, "0.1.30"), said(1, System::Macos, "0.1.31")]);
+    let reports = store.reports(DAY, DAY).unwrap();
+    let day = totals(PeriodKind::Day, DAY, &reports);
+    assert_eq!(day.machines_running, software(&[(Some(System::Linux), Some("0.1.30"))]));
+}
+
+#[test]
+fn machines_without_an_id_run_what_the_last_report_of_each_install_said() {
+    let next = DAY.tomorrow().unwrap();
+    let (linux, windows) = (Some(System::Linux), Some(System::Windows));
+    let unidentified = |sessions, said| machine((None, sessions), said);
+    let reports = [
+        running(DAY, 1, NOTHING, vec![unidentified(Some(1), (windows, Some("0.1.30")))]),
+        running(DAY, 2, NOTHING, vec![unidentified(Some(1), (windows, Some("0.1.31")))]),
+        running(
+            next,
+            1,
+            NOTHING,
+            vec![unidentified(Some(1), (linux, Some("0.1.32"))), unidentified(None, (linux, Some("0.1.33")))],
+        ),
+    ];
+    let week = totals(PeriodKind::Week, DAY, &reports);
+    let expected = [(windows, Some("0.1.31")), (linux, Some("0.1.32")), (linux, None)];
+    assert_eq!(week.machines_running, software(&expected));
+}
+
+#[test]
+fn reports_that_never_say_a_system_or_release_are_counted_as_none_said() {
+    let reports = [
+        stored(DAY, 1, &[(Some(7), Some(1)), (None, None)]),
+        running(DAY, 2, (Some(System::Macos), Some("0.1.31")), vec![]),
+    ];
+    let day = totals(PeriodKind::Day, DAY, &reports);
+    assert_eq!((day.installs, day.machines), (2, machines(1, 1)));
+    assert_eq!(day.installs_running, software(&[NOTHING, (Some(System::Macos), Some("0.1.31"))]));
+    assert_eq!(day.machines_running.systems.none, 2);
+    assert_eq!(day.machines_running.releases.none, 2);
+}
+
+#[test]
 fn a_run_makes_what_missed_runs_left_and_nothing_twice() {
     let store = store_of(&[stored(DAY, 1, &[]), stored(date(2026, 12, 2), 1, &[]), stored(date(2026, 12, 2), 2, &[])]);
     let printed = run_on(&store, date(2026, 12, 7));
@@ -161,8 +273,8 @@ fn a_day_is_printed_with_its_new_installs() {
     let next = DAY.tomorrow().unwrap();
     let store = store_of(&[
         stored(DAY, 1, &[(None, Some(3))]),
-        stored(next, 1, &[]),
-        stored(next, 2, &[]),
+        running(next, 1, (Some(System::Macos), Some("0.1.31")), vec![]),
+        running(next, 2, (Some(System::Linux), Some("0.1.32")), vec![]),
         stored(next, 3, &[]),
     ]);
     let printed = run_on(&store, date(2026, 12, 2));
@@ -173,6 +285,10 @@ day-2026-12-01
   machines              0 with an ID, 0 without
   machines per person   0: 3, 1: 0, 2: 0, 3-5: 0, 6-10: 0, 11-20: 0, more: 0; median 0
   sessions per machine  0: 0, 1: 0, 2: 0, 3-5: 0, 6-10: 0, 11-20: 0, more: 0; median none
+  installs by system    macOS: 1, Linux: 1, Windows: 0, none said: 1
+  installs by release   0.1.32: 1, 0.1.31: 1, other: 0, none said: 1
+  machines by system    macOS: 0, Linux: 0, Windows: 0, none said: 0
+  machines by release   other: 0, none said: 0
   came back             1 of 1
   new installs          2
 ";

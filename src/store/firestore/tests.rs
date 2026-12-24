@@ -92,3 +92,32 @@ fn totals_are_found_once_stored() {
     let [counted, uncounted] = [day, date(2004, 1, 2)].map(|day| Period::containing(day, PeriodKind::Day));
     assert_eq!(store.with_totals(&BTreeSet::from([counted, uncounted])).unwrap(), BTreeSet::from([counted]));
 }
+
+#[test]
+#[ignore = "needs the Firestore emulator"]
+fn totals_stored_without_systems_and_releases_stay_as_they_are() {
+    let store = emulator();
+    let [earlier, later] = [date(2006, 1, 1), date(2006, 1, 2)];
+    for day in [earlier, later] {
+        let mut report = stored(day, 1, vec![]);
+        (report.report.system, report.report.version) = (Some(System::Macos), version("0.1.31"));
+        store.save_report(&report).unwrap();
+    }
+    let [earlier, later] = [earlier, later].map(|day| store.documents.totals(Period::containing(day, PeriodKind::Day)));
+    let without = values::fields_from_json(json!({ "period": "day-2006-01-01", "installs": 1 }));
+    store.write(earlier.clone(), without.clone()).unwrap();
+    crate::totals::run(&store, "2006-01-03T01:00:00Z".parse().unwrap(), &mut Vec::new()).unwrap();
+
+    let fields = |name: &str| {
+        let answers: Vec<Value> = store.call("batchGet", &json!({ "documents": [name] })).unwrap();
+        values::fields_to_json(&answers[0]["found"]["fields"]).map(Value::from).unwrap()
+    };
+    assert_eq!(fields(&earlier), values::fields_to_json(&without).map(Value::from).unwrap());
+    assert_eq!(
+        fields(&later)["installs_running"],
+        json!({
+            "systems": { "macos": 1, "linux": 0, "windows": 0, "none": 0 },
+            "releases": { "most": [{ "version": "0.1.31", "count": 1 }], "other": 0, "none": 0 },
+        })
+    );
+}

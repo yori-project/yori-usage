@@ -70,6 +70,15 @@ Totals are estimates, as anyone can send a false report:
 - **Machines per person** and **sessions per machine**: how many had none, one,
   two and so on, and the median. A machine has its highest count of the
   period.
+- **By system** and **by release**, for installs and for machines: how many ran
+  each, and how many said none. An install counts as its last report of the
+  period says. A machine with an ID has the release of the last report that
+  reached it, even if that says none, and the last system any report says; of
+  two reports on one day, the one with the higher install ID is the later. A
+  machine without an ID counts as its install's last report says, with no
+  release if it wasn't reached. The 20 releases with the most are listed,
+  newest first, and the rest are added up as "other". Totals stored before
+  these were counted stay without them.
 - **Came back**: how many installs of the period before are in this one.
 
 ## Running it

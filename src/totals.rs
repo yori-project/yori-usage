@@ -1,8 +1,10 @@
 //! The totals of finished days, weeks and months.
 
 mod activity;
+mod identified;
 mod people;
 pub mod period;
+mod software;
 mod spread;
 mod text;
 
@@ -15,8 +17,10 @@ use jiff::{Timestamp, ToSpan};
 use serde::Serialize;
 
 use self::activity::{InstallActivity, by_install};
+use self::identified::identified_machines;
 use self::people::machines_per_person;
 use self::period::{Period, PeriodKind, finished_periods};
+use self::software::{Running, Software};
 use self::spread::Spread;
 use crate::report::UsageId;
 use crate::store::{Store, StoredReport, oldest_day_kept, utc_day};
@@ -31,6 +35,9 @@ pub struct Totals {
     pub machines_per_person: Spread,
     /// Each machine's highest count. Machines never reached are left out.
     pub sessions_per_machine: Spread,
+    /// What each install ran by its last report.
+    pub installs_running: Software,
+    pub machines_running: Software,
     /// None when the period before is no longer kept whole.
     pub came_back: Option<CameBack>,
 }
@@ -81,7 +88,7 @@ pub fn run(store: &dyn Store, now: Timestamp, output: &mut dyn Write) -> anyhow:
 
 impl Totals {
     /// None when the period has no report. `reports` are all those from
-    /// `oldest_day` on, in the order of their days.
+    /// `oldest_day` on, in the order `Store::reports` gives.
     fn of(period: Period, reports: &[StoredReport], oldest_day: Date) -> Option<Self> {
         let installs = by_install(reports_in(period, reports));
         if installs.is_empty() {
@@ -91,21 +98,21 @@ impl Totals {
         let installs: Vec<InstallActivity> = installs.into_values().collect();
         let sessions = highest_sessions(&installs);
         let machines_per_person = machines_per_person(&installs);
+        let unidentified = || installs.iter().flat_map(|install| &install.unidentified);
         Some(Self {
             period,
             installs: count(installs.len()),
             people: count(machines_per_person.len()),
-            machines: MachineCount {
-                identified: count(sessions.len()),
-                unidentified: count(installs.iter().map(|install| install.unidentified.len()).sum()),
-            },
+            machines: MachineCount { identified: count(sessions.len()), unidentified: count(unidentified().count()) },
             machines_per_person: Spread::of(machines_per_person),
             sessions_per_machine: Spread::of(
-                sessions
+                sessions.into_values().chain(unidentified().map(|machine| machine.sessions)).flatten().collect(),
+            ),
+            installs_running: Software::of(installs.iter().map(|install| install.running)),
+            machines_running: Software::of(
+                identified_machines(reports_in(period, reports))
                     .into_values()
-                    .chain(installs.iter().flat_map(|install| install.unidentified.iter().copied()))
-                    .flatten()
-                    .collect(),
+                    .chain(unidentified().map(Running::on_machine)),
             ),
             came_back,
         })
